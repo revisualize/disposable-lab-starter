@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2329,SC2016
+# shellcheck disable=SC2329,SC2317,SC2016
 # (File-wide, so it sits right after the shebang. Each test function is
 # called by name through run_test at the end of the file, which shellcheck
-# cannot follow (SC2329). The code handed to run_library and
-# override_command is single-quoted on purpose, so its ${...} expands
-# when that code runs, not when the test is read (SC2016).)
+# cannot follow: SC2329 from shellcheck 0.10 on, SC2317 before it. The code
+# handed to run_library and override_command is single-quoted on purpose,
+# so its ${...} expands when that code runs, not when the test is read (SC2016).)
 #
 # ---------------------------------------------------------------------
 # Path:         test/run_all_tests.sh
@@ -14,7 +14,11 @@
 #               ran. Runs as an ordinary user; lab.sh refuses every
 #               writing command as root, and the tests prove each refusal
 #               with LAB_TEST_AS_ROOT=1, which can only add a refusal.
-# Revision:     11 (two tests for lab.sh Revision 11, each failing on
+# Revision:     12 (December 2026: the file-wide directive also names
+#               SC2317, the name shellcheck before 0.10 gives the check
+#               that 0.10 and later call SC2329, so the Ubuntu 24.04
+#               runner's shellcheck reads the same rule; no test changed)
+#               11 (two tests for lab.sh Revision 11, each failing on
 #               Revision 10: a comparison with no section readable in
 #               both snapshots is refused, and a stage whose apt-get
 #               exits 0 with a requested package left uninstalled exits 1
