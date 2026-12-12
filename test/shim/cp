@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#
+# Stand-in for cp, used only by the test suite. Runs the real cp, found
+# on SHIM_REAL_PATH. With SHIM_CP_DROP set, it then deletes that file
+# from the copy and still exits 0: a copy that reports success and is
+# incomplete, which teardown must catch before it deletes anything.
+# With SHIM_CP_ALTER set, it changes the first byte of that file in the
+# copy, keeping its size: a copy that differs only in content.
+set -u;
+real_cp="$(PATH="${SHIM_REAL_PATH:?}" command -v cp)";
+"${real_cp}" "$@" || exit "$?";
+destination="${!#}";
+if [ -n "${SHIM_CP_DROP:-}" ]; then
+    rm -f -- "${destination}/${SHIM_CP_DROP}";
+fi;
+if [ -n "${SHIM_CP_ALTER:-}" ] && [ -f "${destination}/${SHIM_CP_ALTER}" ]; then
+    altered_text="$(cat -- "${destination}/${SHIM_CP_ALTER}"; printf 'x')";
+    altered_text="${altered_text%x}";
+    if [ "${altered_text:0:1}" = "Z" ]; then first_byte="Y"; else first_byte="Z"; fi;
+    printf '%s' "${first_byte}${altered_text:1}" > "${destination}/${SHIM_CP_ALTER}";
+fi;
+exit 0;

@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#
+# Stand-in for curl, used only by the test suite. Prints
+# SHIM_STATE/curl_page when it exists, as a server answering would;
+# otherwise fails the way curl does when nothing listens.
+# SHIM_CURL_EXIT=<code> prints the page and then exits with that code,
+# the way a transfer that times out partway does.
+set -u;
+if [ -f "${SHIM_STATE:?}/curl_page" ]; then
+    cat -- "${SHIM_STATE}/curl_page";
+    exit "${SHIM_CURL_EXIT:-0}";
+fi;
+printf 'curl: (7) Failed to connect to 127.0.0.1 port 8765 after 0 ms: Could not connect to server\n' >&2;
+exit 7;

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#
+# Stand-in for dpkg --print-foreign-architectures and
+# --print-architecture, used only by the test suite. The first prints
+# nothing, as a distribution with only its native architecture does;
+# SHIM_DPKG_FOREIGN=<architecture...> prints those, one per line. The
+# second prints amd64, or SHIM_DPKG_NATIVE. SHIM_DPKG_ARCH_FAIL=1 makes
+# either fail.
+set -u;
+printf 'dpkg %s\n' "$*" >> "${SHIM_STATE:?}/calls.log";
+if [ "${1:-}" != "--print-foreign-architectures" ] && [ "${1:-}" != "--print-architecture" ]; then
+    printf 'dpkg stand-in: only --print-foreign-architectures and --print-architecture are supported\n' >&2;
+    exit 2;
+fi;
+if [ "${SHIM_DPKG_ARCH_FAIL:-0}" = "1" ]; then
+    printf 'dpkg: error: cannot read the architecture list\n' >&2;
+    exit 2;
+fi;
+if [ "${1}" = "--print-architecture" ]; then
+    printf '%s\n' "${SHIM_DPKG_NATIVE:-amd64}";
+    exit 0;
+fi;
+read -r -a foreign_architectures <<< "${SHIM_DPKG_FOREIGN:-}";
+for architecture in ${foreign_architectures[@]+"${foreign_architectures[@]}"}; do
+    printf '%s\n' "${architecture}";
+done;
+exit 0;

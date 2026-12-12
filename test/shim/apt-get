@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+#
+# Stand-in for apt-get, used only by the test suite. It never touches the
+# real package system. State lives in files under SHIM_STATE:
+#   dpkg_db      "<status><TAB><name><TAB><version>" per line, shared with
+#                the dpkg-query stand-in
+#   apt_catalog  "<name> <version> [dependency,dependency]" per line: every
+#                package apt could install, and what each depends on
+#   calls.log    one line per invocation
+# Supports: [-s] [-y] [--no-install-recommends] install|purge <name>...
+# A real (non -s) run refuses unless it came through the sudo stand-in,
+# as the real apt-get does without root. SHIM_APT_FAIL_AFTER=N makes a
+# real install stop with exit 100 after installing N packages;
+# SHIM_APT_PURGE_NOOP=1 makes a real purge report success and remove nothing.
+# SHIM_APT_INSTALL_SKIP=<name> makes a real install report success and
+# leave that package uninstalled, as a held package or a failed trigger
+# that apt does not count as an error can.
+# SHIM_APT_INSTALL_REMOVES=<name> makes an install also remove that
+# installed package (a Remv line in simulation), as a conflict would.
+# SHIM_APT_PURGE_EXTRA=<name> makes a real purge also remove that package,
+# as if the package database changed after the simulation.
+# SHIM_APT_PURGE_INSTALLS=<name> makes a purge also install that catalog
+# package (an Inst line in simulation), as a resolver that satisfies a
+# dependency another way does. SHIM_APT_INSTALL_REMOVES_QUIETLY=<name>
+# makes a real install also remove that installed package without any
+# Remv line in simulation, as a maintainer script that removes one does.
+# SHIM_APT_PURGE_INSTALLS_QUIETLY=<name> makes a real purge also install
+# that package with no Inst line in simulation, as if the package
+# database changed after the check.
+
+set -u;
+
+state_directory="${SHIM_STATE:?SHIM_STATE must be set}";
+database_file="${state_directory}/dpkg_db";
+catalog_file="${state_directory}/apt_catalog";
+printf 'apt-get %s\n' "$*" >> "${state_directory}/calls.log";
+
+simulate=0;
+action="";
+requested=();
+for argument in "$@"; do
+    case "${argument}" in
+        -s) simulate=1 ;;
+        -y|--no-install-recommends) ;;
+        install|purge) action="${argument}" ;;
+        -*) printf 'E: Command line option %s is not understood\n' "${argument}" >&2; exit 100 ;;
+        *) requested+=("${argument}") ;;
+    esac;
+done;
+if [ -z "${action}" ] || [ "${#requested[@]}" -eq 0 ]; then
+    printf 'E: Invalid operation\n' >&2;
+    exit 100;
+fi;
+if [ "${simulate}" -eq 0 ] && [ "${SHIM_AS_ROOT:-0}" != "1" ]; then
+    printf 'E: Could not open lock file /var/lib/dpkg/lock-frontend - open (13: Permission denied)\n' >&2;
+    exit 100;
+fi;
+
+declare -A installed=() catalog_version=() catalog_depends=();
+while IFS=$'\t' read -r status_field name_field version_field; do
+    [[ "${status_field}" == ii* ]] && installed["${name_field}"]="${version_field}";
+done < "${database_file}";
+while read -r name_field version_field depends_field; do
+    [ -n "${name_field}" ] || continue;
+    catalog_version["${name_field}"]="${version_field}";
+    catalog_depends["${name_field}"]="${depends_field:-}";
+done < "${catalog_file}";
+
+if [ "${action}" = "install" ]; then
+    to_install=();
+    declare -A queued=();
+    add_with_dependencies() {
+        local package_name="${1}" dependency;
+        if [ -z "${catalog_version[${package_name}]+set}" ]; then
+            printf 'E: Unable to locate package %s\n' "${package_name}" >&2;
+            exit 100;
+        fi;
+        [ -z "${installed[${package_name}]+set}" ] || return 0;
+        [ -z "${queued[${package_name}]:-}" ] || return 0;
+        queued["${package_name}"]=1;
+        for dependency in ${catalog_depends[${package_name}]//,/ }; do
+            add_with_dependencies "${dependency}";
+        done;
+        to_install+=("${package_name}");
+    };
+    for package_name in "${requested[@]}"; do
+        add_with_dependencies "${package_name}";
+    done;
+    conflict_name="${SHIM_APT_INSTALL_REMOVES:-}";
+    if [ -n "${conflict_name}" ] && [ -z "${installed[${conflict_name}]+set}" ]; then
+        conflict_name="";
+    fi;
+    if [ "${simulate}" -eq 1 ]; then
+        printf 'NOTE: This is only a simulation!\n';
+        [ -z "${conflict_name}" ] || printf 'Remv %s [%s]\n' "${conflict_name}" "${installed[${conflict_name}]}";
+        for package_name in ${to_install[@]+"${to_install[@]}"}; do
+            printf 'Inst %s (%s Stand-in:1.0/stable [amd64])\n' "${package_name}" "${catalog_version[${package_name}]}";
+        done;
+        exit 0;
+    fi;
+    quiet_removal="${SHIM_APT_INSTALL_REMOVES_QUIETLY:-}";
+    if [ -n "${quiet_removal}" ] && [ -n "${installed[${quiet_removal}]+set}" ]; then
+        conflict_name="${quiet_removal}";
+    fi;
+    if [ -n "${conflict_name}" ]; then
+        grep -v -P "^..\s?\t${conflict_name}\t" "${database_file}" > "${database_file}.new";
+        mv -f "${database_file}.new" "${database_file}";
+    fi;
+    installed_count=0;
+    for package_name in ${to_install[@]+"${to_install[@]}"}; do
+        [ "${package_name}" != "${SHIM_APT_INSTALL_SKIP:-}" ] || continue;
+        if [ -n "${SHIM_APT_FAIL_AFTER:-}" ] && [ "${installed_count}" -ge "${SHIM_APT_FAIL_AFTER}" ]; then
+            printf 'E: Sub-process /usr/bin/dpkg returned an error code (1)\n' >&2;
+            exit 100;
+        fi;
+        printf 'ii \t%s\t%s\n' "${package_name}" "${catalog_version[${package_name}]}" >> "${database_file}";
+        printf 'Setting up %s (%s) ...\n' "${package_name}" "${catalog_version[${package_name}]}";
+        installed_count=$((installed_count + 1));
+    done;
+    exit 0;
+fi;
+
+# purge: the requested packages, plus every installed package that
+# depends on one of them, directly or not.
+declare -A removing=();
+for package_name in "${requested[@]}"; do
+    if [ -n "${installed[${package_name}]+set}" ]; then
+        removing["${package_name}"]=1;
+    else
+        printf "Package '%s' is not installed, so not removed\n" "${package_name}";
+    fi;
+done;
+changed=1;
+while [ "${changed}" -eq 1 ]; do
+    changed=0;
+    for package_name in "${!installed[@]}"; do
+        [ -z "${removing[${package_name}]:-}" ] || continue;
+        for dependency in ${catalog_depends[${package_name}]//,/ }; do
+            if [ -n "${removing[${dependency}]:-}" ]; then
+                removing["${package_name}"]=1;
+                changed=1;
+                break;
+            fi;
+        done;
+    done;
+done;
+if [ "${simulate}" -eq 1 ]; then
+    printf 'NOTE: This is only a simulation!\n';
+    for package_name in "${!removing[@]}"; do
+        printf 'Purg %s [%s]\n' "${package_name}" "${installed[${package_name}]}";
+    done | LC_ALL=C sort;
+    [ -z "${SHIM_APT_PURGE_INSTALLS:-}" ] || printf 'Inst %s (%s Stand-in:1.0/stable [amd64])\n' "${SHIM_APT_PURGE_INSTALLS}" "${catalog_version[${SHIM_APT_PURGE_INSTALLS}]:-1.0}";
+    exit 0;
+fi;
+if [ "${SHIM_APT_PURGE_NOOP:-0}" = "1" ]; then
+    exit 0;
+fi;
+[ -z "${SHIM_APT_PURGE_EXTRA:-}" ] || removing["${SHIM_APT_PURGE_EXTRA}"]=1;
+temporary_file="${database_file}.new";
+while IFS=$'\t' read -r status_field name_field version_field; do
+    [ -n "${removing[${name_field}]:-}" ] && continue;
+    printf '%s\t%s\t%s\n' "${status_field}" "${name_field}" "${version_field}";
+done < "${database_file}" > "${temporary_file}";
+mv -f "${temporary_file}" "${database_file}";
+for quiet_install in ${SHIM_APT_PURGE_INSTALLS:-} ${SHIM_APT_PURGE_INSTALLS_QUIETLY:-}; do
+    printf 'ii \t%s\t%s\n' "${quiet_install}" "${catalog_version[${quiet_install}]:-1.0}" >> "${database_file}";
+done;
+for package_name in "${!removing[@]}"; do
+    printf 'Purging configuration files for %s ...\n' "${package_name}";
+done;
+exit 0;

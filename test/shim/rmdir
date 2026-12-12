@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#
+# Stand-in for rmdir, used only by the test suite. Runs the real rmdir,
+# found on SHIM_REAL_PATH. SHIM_RMDIR_FAIL_ON=<path> makes removing that
+# exact path fail, the way a directory something else just wrote into does.
+set -u;
+for argument in "$@"; do
+    if [ -n "${SHIM_RMDIR_FAIL_ON:-}" ] && [ "${argument}" = "${SHIM_RMDIR_FAIL_ON}" ]; then
+        printf "rmdir: failed to remove '%s': Directory not empty\n" "${argument}" >&2;
+        exit 1;
+    fi;
+done;
+real_rmdir="$(PATH="${SHIM_REAL_PATH:?}" command -v rmdir)";
+exec "${real_rmdir}" "$@";

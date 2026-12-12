@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#
+# Stand-in for mv, used only by the test suite. Runs the real mv, found on
+# SHIM_REAL_PATH. SHIM_MV_FAIL_ON=<suffix> makes a move whose destination
+# ends with that suffix fail without moving anything, the way a record
+# that cannot be written fails.
+set -u;
+destination="${!#}";
+if [ -n "${SHIM_MV_FAIL_ON:-}" ] && [[ "${destination}" == *"${SHIM_MV_FAIL_ON}" ]]; then
+    printf "mv: cannot move to '%s': Permission denied\n" "${destination}" >&2;
+    exit 1;
+fi;
+real_mv="$(PATH="${SHIM_REAL_PATH:?}" command -v mv)";
+exec "${real_mv}" "$@";

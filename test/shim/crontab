@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#
+# Stand-in for crontab -l, used only by the test suite. Prints
+# SHIM_STATE/crontab, or says there is none, as the real one does.
+# SHIM_CRONTAB_FAIL=1 makes it fail some other way.
+set -u;
+if [ "${SHIM_CRONTAB_FAIL:-0}" = "1" ]; then
+    printf 'crontabs/%s/: fopen: Permission denied\n' "$(id -un)" >&2;
+    exit 1;
+fi;
+if [ -f "${SHIM_STATE:?}/crontab" ]; then
+    cat -- "${SHIM_STATE}/crontab";
+    exit 0;
+fi;
+printf 'no crontab for %s\n' "$(id -un)" >&2;
+exit 1;

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# Stand-in for sudo, used only by the test suite. Logs the call and runs
+# the command with SHIM_AS_ROOT=1, which the apt-get stand-in requires
+# for a real install or purge. It never gains any privilege.
+set -u;
+printf 'sudo %s\n' "$*" >> "${SHIM_STATE:?}/calls.log";
+SHIM_AS_ROOT=1 exec "$@";

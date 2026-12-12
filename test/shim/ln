@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#
+# Stand-in for ln, used only by the test suite. Runs the real ln, found on
+# SHIM_REAL_PATH. SHIM_LN_FAIL=1 makes it fail without creating anything,
+# the way a full or read-only file system does.
+set -u;
+if [ "${SHIM_LN_FAIL:-0}" = "1" ]; then
+    printf 'ln: failed to create hard link: No space left on device\n' >&2;
+    exit 1;
+fi;
+real_ln="$(PATH="${SHIM_REAL_PATH:?}" command -v ln)";
+exec "${real_ln}" "$@";

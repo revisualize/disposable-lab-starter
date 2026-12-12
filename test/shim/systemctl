@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+#
+# Stand-in for systemctl, used only by the test suite. Reads unit lists
+# from SHIM_STATE: units_enabled_system, units_enabled_user,
+# units_failed_system, units_failed_user. SHIM_SYSTEMCTL_USER_FAIL=1 makes
+# every --user call fail the way it does with no user manager;
+# SHIM_SYSTEMCTL_FAIL=1 does the same for every call. Like the real
+# systemctl, list-unit-files exits 1 and prints nothing when no unit file
+# matches, and list-units exits 0 with an empty list. The unit verbs the
+# example module uses (is-active, start, stop, status, daemon-reload,
+# reset-failed) work on SHIM_STATE/active_units, one unit name per line.
+# SHIM_SYSTEMCTL_START_FAIL=1 makes start fail the way a unit that exits
+# at once does. SHIM_SYSTEMCTL_START_DIES=1 makes start succeed and the
+# unit stop at once afterwards, as a service that crashes after starting.
+# SHIM_SYSTEMCTL_SILENT_EXIT=<status> makes list-unit-files exit with that
+# status and print nothing, as a systemctl that fails without a message.
+# show --property=FragmentPath --value prints SHIM_STATE/fragment_<unit>,
+# or an empty line when that file is absent, as for a unit the manager
+# does not know. is-failed exits 0 when the unit is listed in
+# units_failed_<scope>, 1 otherwise; reset-failed removes it from there.
+# SHIM_SYSTEMCTL_RELOAD_FAIL=1 makes daemon-reload fail, and
+# SHIM_SYSTEMCTL_RESET_FAILED_FAIL=1 makes reset-failed fail.
+set -u;
+state_directory="${SHIM_STATE:?}";
+printf 'systemctl %s\n' "$*" >> "${state_directory}/calls.log";
+scope="system";
+action="";
+unit_argument="";
+failed_only=0;
+active_file="${state_directory}/active_units";
+touch "${active_file}";
+for argument in "$@"; do
+    case "${argument}" in
+        --user) scope="user" ;;
+        --failed) failed_only=1 ;;
+        is-system-running|list-unit-files|list-units|is-active|is-failed|show|start|stop|status|daemon-reload|reset-failed) action="${argument}" ;;
+        *.service) unit_argument="${argument}" ;;
+    esac;
+done;
+if [ "${SHIM_SYSTEMCTL_FAIL:-0}" = "1" ] || { [ "${scope}" = "user" ] && [ "${SHIM_SYSTEMCTL_USER_FAIL:-0}" = "1" ]; }; then
+    printf 'Failed to connect to bus: No medium found\n' >&2;
+    exit 1;
+fi;
+case "${action}" in
+    is-system-running)
+        if [ "${scope}" = "user" ]; then
+            printf '%s\n' "${SHIM_USER_STATE:-running}";
+        else
+            printf '%s\n' "${SHIM_SYSTEM_STATE:-running}";
+        fi
+        ;;
+    list-unit-files)
+        [ -z "${SHIM_SYSTEMCTL_SILENT_EXIT:-}" ] || exit "${SHIM_SYSTEMCTL_SILENT_EXIT}";
+        [ -s "${state_directory}/units_enabled_${scope}" ] || exit 1;
+        cat -- "${state_directory}/units_enabled_${scope}"
+        ;;
+    list-units)
+        [ "${failed_only}" -eq 1 ] && cat -- "${state_directory}/units_failed_${scope}" 2> /dev/null
+        ;;
+    is-active)
+        grep -qxF -- "${unit_argument}" "${active_file}" || exit 3;
+        [ "${*}" = "${*/--quiet/}" ] && printf 'active\n'
+        ;;
+    start)
+        if [ "${SHIM_SYSTEMCTL_START_FAIL:-0}" = "1" ]; then
+            printf 'Job for %s failed because the control process exited with error code.\n' "${unit_argument}" >&2;
+            exit 1;
+        fi;
+        [ "${SHIM_SYSTEMCTL_START_DIES:-0}" != "1" ] || exit 0;
+        grep -qxF -- "${unit_argument}" "${active_file}" || printf '%s\n' "${unit_argument}" >> "${active_file}"
+        ;;
+    stop)
+        grep -vxF -- "${unit_argument}" "${active_file}" > "${active_file}.new";
+        mv -f "${active_file}.new" "${active_file}"
+        ;;
+    status)
+        printf '* %s - stand-in\n' "${unit_argument}"
+        ;;
+    show)
+        if [ -f "${state_directory}/fragment_${unit_argument}" ]; then
+            cat -- "${state_directory}/fragment_${unit_argument}";
+        else
+            printf '\n';
+        fi
+        ;;
+    is-failed)
+        grep -q -- "^${unit_argument}\( \|\$\)" "${state_directory}/units_failed_${scope}" 2> /dev/null || exit 1;
+        [ "${*}" = "${*/--quiet/}" ] && printf 'failed\n'
+        ;;
+    daemon-reload)
+        if [ "${SHIM_SYSTEMCTL_RELOAD_FAIL:-0}" = "1" ]; then
+            printf 'Failed to reload daemon: Access denied\n' >&2;
+            exit 1;
+        fi
+        ;;
+    reset-failed)
+        if [ "${SHIM_SYSTEMCTL_RESET_FAILED_FAIL:-0}" = "1" ]; then
+            printf 'Failed to reset failed state of unit %s: Access denied\n' "${unit_argument}" >&2;
+            exit 1;
+        fi;
+        if [ -n "${unit_argument}" ] && [ -f "${state_directory}/units_failed_${scope}" ]; then
+            grep -v -- "^${unit_argument}\( \|\$\)" "${state_directory}/units_failed_${scope}" > "${state_directory}/units_failed_${scope}.new";
+            mv -f "${state_directory}/units_failed_${scope}.new" "${state_directory}/units_failed_${scope}";
+        fi
+        ;;
+    *)
+        printf 'Unknown command verb\n' >&2;
+        exit 1
+        ;;
+esac;
+exit 0;

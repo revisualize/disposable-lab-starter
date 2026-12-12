@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#
+# Stand-in for df -Pk, used only by the test suite. Reports
+# SHIM_DF_AVAILABLE_KB kilobytes free (default 20 GiB).
+set -u;
+available_kilobytes="${SHIM_DF_AVAILABLE_KB:-20971520}";
+printf 'Filesystem     1024-blocks      Used Available Capacity Mounted on\n';
+printf '/dev/sdc         263174212  10000000 %s       5%% /\n' "${available_kilobytes}";

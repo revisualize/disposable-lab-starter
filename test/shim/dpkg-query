@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#
+# Stand-in for dpkg-query -W -f=..., used only by the test suite. Prints
+# SHIM_STATE/dpkg_db, which holds "<status><TAB><name><TAB><version>"
+# lines, with "<TAB><architecture>" added where a line has none (amd64,
+# or SHIM_DPKG_NATIVE), the format lab.sh asks for. A test that needs
+# another architecture writes it as a fourth field. SHIM_DPKG_FAIL=<code>
+# makes it fail.
+set -u;
+printf 'dpkg-query %s\n' "$*" >> "${SHIM_STATE:?}/calls.log";
+if [ -n "${SHIM_DPKG_FAIL:-}" ]; then
+    printf 'dpkg-query: error: parsing file /var/lib/dpkg/status near line 1\n' >&2;
+    exit "${SHIM_DPKG_FAIL}";
+fi;
+while IFS= read -r database_line || [ -n "${database_line}" ]; do
+    tab_only="${database_line//[!$'\t']/}";
+    if [ "${#tab_only}" -eq 2 ]; then
+        printf '%s\t%s\n' "${database_line}" "${SHIM_DPKG_NATIVE:-amd64}";
+    else
+        printf '%s\n' "${database_line}";
+    fi;
+done < "${SHIM_STATE}/dpkg_db";

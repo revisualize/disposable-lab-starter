@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#
+# Stand-in for ss -H -l -n -t -u, used only by the test suite. Prints
+# SHIM_STATE/ss_output. SHIM_SS_FAIL=<code> makes it fail; SHIM_SS_SLEEP=<seconds>
+# makes it slow, so a test can interrupt a run in progress.
+set -u;
+[ -n "${SHIM_SS_SLEEP:-}" ] && sleep "${SHIM_SS_SLEEP}";
+if [ -n "${SHIM_SS_FAIL:-}" ]; then
+    printf 'Cannot open netlink socket: Operation not permitted\n' >&2;
+    exit "${SHIM_SS_FAIL}";
+fi;
+# A port filter such as 'sport = :8765', with -t alone, is how the example
+# module asks; real ss then prints no Netid column.
+port_filter="";
+for argument in "$@"; do
+    case "${argument}" in
+        "sport = :"*) port_filter="${argument#sport = }" ;;
+    esac;
+done;
+if [ -n "${port_filter}" ]; then
+    while read -r _ rest_of_line; do
+        case " ${rest_of_line} " in
+            *"${port_filter} "*) printf '%s\n' "${rest_of_line}" ;;
+        esac;
+    done < "${SHIM_STATE:?}/ss_output";
+    exit 0;
+fi;
+cat -- "${SHIM_STATE:?}/ss_output";
