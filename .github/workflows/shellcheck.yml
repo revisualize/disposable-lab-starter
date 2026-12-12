@@ -1,0 +1,31 @@
+# shellcheck.yml, Revision 2, November 2026
+# Revision 2 (November 2026): actions/checkout@v5, the major release built
+# for the current GitHub runners; v4 runs there only with a deprecation warning.
+# Every shell script and test stand-in parses with bash -n and has no
+# shellcheck findings at style severity. shellcheck comes preinstalled
+# on the Ubuntu runners; the job prints the version it used.
+name: shellcheck
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Parse and lint
+        run: |
+          set -euo pipefail;
+          shellcheck --version | head -n 2 | tee -a "${GITHUB_STEP_SUMMARY}";
+          git ls-files -z '*.sh' 'test/shim/*' | xargs -0 -n 1 bash -n;
+          git ls-files -z '*.sh' 'test/shim/*' | xargs -0 shellcheck --shell=bash --severity=style;

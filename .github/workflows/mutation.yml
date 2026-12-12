@@ -1,0 +1,40 @@
+# mutation.yml, Revision 3, November 2026
+# Revision 3 (November 2026): runs on pull requests too, and fails when any
+# defect is skipped, so a green badge means every one was caught.
+# Revision 2 (November 2026): actions/checkout@v5, the major release built
+# for the current GitHub runners; v4 runs there only with a deprecation warning.
+# A check on the tests themselves: test/mutation_controls.sh first proves
+# the untouched suite green, then puts each listed defect into a scratch
+# copy of lab.sh, one at a time, and requires the named test to fail for
+# every one. The job summary records the count.
+name: mutation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 6 * * 1"
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mutation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Put each defect back and require a named test to catch it
+        run: |
+          set -euo pipefail;
+          if ! bash test/mutation_controls.sh | tee mutation_output.txt; then
+            tail -n 1 mutation_output.txt >> "${GITHUB_STEP_SUMMARY}";
+            exit 1;
+          fi;
+          tail -n 1 mutation_output.txt >> "${GITHUB_STEP_SUMMARY}";
+          grep -qE '\(0 skipped, 0 missed, 0 broken\)$' mutation_output.txt;

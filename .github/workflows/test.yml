@@ -1,0 +1,31 @@
+# test.yml, Revision 2, November 2026
+# Revision 2 (November 2026): actions/checkout@v5, the major release built
+# for the current GitHub runners; v4 runs there only with a deprecation warning.
+# Runs bash test/run_all_tests.sh as an ordinary user. The runner has
+# passwordless sudo, so the test that lab.sh refuses to run as root runs
+# here instead of being skipped. Fails if any test fails or none ran.
+name: test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run the suite
+        run: |
+          set -euo pipefail;
+          bash test/run_all_tests.sh | tee test_output.txt;
+          grep -qE '^# [1-9][0-9]* tests: [1-9][0-9]* passed, 0 skipped, 0 failed$' test_output.txt;
+          tail -n 1 test_output.txt >> "${GITHUB_STEP_SUMMARY}";
